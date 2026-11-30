@@ -83,8 +83,6 @@ int main(int argc, char **argv)
 	uret2 = fwrite(buf,remain, 1, dst_fp);
 
 	copied += remain;
-
-
 	
 	/* close */
 	fclose(src_fp);
