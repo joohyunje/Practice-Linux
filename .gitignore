@@ -1,0 +1,19 @@
+# 컴파일 결과물
+*.o
+*.out
+*.elf
+*.so
+*.a
+*.bin
+a.out
+
+# Python
+__pycache__/
+*.pyc
+env/
+venv/
+
+# 기타
+*.swp
+.vscode/
+.env
