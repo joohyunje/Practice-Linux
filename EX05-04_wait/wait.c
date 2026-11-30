@@ -35,13 +35,13 @@ int main(int argc, char **argv)
 
 		msg = "this is parent";
 		printf("[%d] waiting child's termination\n", pid);
-#if 1 /* using wait() */
+#if 0 /* using wait() */
 		pid_wait = wait(&status);
 #endif
 #if 0 /* using waitpid() without WNOHANG */
 		pid_wait = waitpid(pid_temp, &status, 0);
 #endif
-#if 0 /* using waitpid() with WNOHANG */
+#if 1 /* using waitpid() with WNOHANG */
 		for(;;) {
 			pid_wait = waitpid(pid_temp, &status, WNOHANG);
 			if(pid_wait) break;

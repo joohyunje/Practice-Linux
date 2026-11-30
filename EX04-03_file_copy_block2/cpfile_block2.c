@@ -17,6 +17,7 @@ int main(int argc, char **argv)
 	char *src_name, *dst_name;
 	char buf[MAX_BLOCK_SIZE];
 	int eof_flag = 0;
+	struct stat st;
 
 	if(argc != 4) {
 		printf("usage: %s {src file} {dst file} {block size in bytes}\n", argv[0]);
@@ -47,10 +48,19 @@ int main(int argc, char **argv)
 		return EXIT_FAILURE;
 	}
 
+	 if (stat(src_name, &st) == -1)
+    {
+        perror("stat");
+        return EXIT_FAILURE;
+    }
+
+	int loop = st.st_size / block_size;
+	int remain = st.st_size % block_size;
+
 	/* copy */
-	for(;;) {
-		uret1 = fread(buf, 1, (size_t)block_size, src_fp);
-		if(uret1 < (size_t)block_size) {
+	for(int i =0;i<loop;i++) {
+		uret1 = fread(buf, (size_t)block_size, 1, src_fp);
+		if(uret1 < 1) {
 			if(feof(src_fp) != 0) {
 				printf("%d : eof\n", feof(src_fp));
 				eof_flag = 1;
@@ -60,15 +70,21 @@ int main(int argc, char **argv)
 				return EXIT_FAILURE;
 			}
 		}
-		
-		uret2 = fwrite(buf, 1, uret1, dst_fp);
+		uret2 = fwrite(buf, (size_t)block_size, 1, dst_fp);
 		if(uret2 < uret1) {
 			printf("error: fwrite failed (%d)\n", __LINE__);
 			return EXIT_FAILURE;
 		}
-		copied += uret2;
+		copied += uret2*(size_t)block_size;
 		if(eof_flag) break;
 	}
+
+	uret1 = fread(buf, remain, 1, src_fp);
+	uret2 = fwrite(buf,remain, 1, dst_fp);
+
+	copied += remain;
+
+
 	
 	/* close */
 	fclose(src_fp);

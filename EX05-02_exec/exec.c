@@ -15,7 +15,7 @@ int main(int argc, char **argv)
 	}
 	printf("[%d] running %s\n", pid = getpid(), argv[0]);
 
-#if 1 /* A */
+#if 0 /* A */
 	ret = execl("/bin/ls", "ls", "-l", NULL);
 #endif
 
@@ -27,7 +27,7 @@ int main(int argc, char **argv)
 	ret = execl("ls", "ls", "-l", NULL);
 #endif
 
-#if 0 /* D */
+#if 1 /* D */
 	ret = execlp("ls", "ls", "-l", NULL);
 #endif
 
