@@ -52,6 +52,7 @@ int main(int argc, char **argv)
 		uret1 = fread(buf, 1, (size_t)block_size, src_fp);
 		if(uret1 < (size_t)block_size) {
 			if(feof(src_fp) != 0) {
+				printf("%d : eof\n", feof(src_fp));
 				eof_flag = 1;
 			}
 			else {
@@ -59,7 +60,7 @@ int main(int argc, char **argv)
 				return EXIT_FAILURE;
 			}
 		}
-
+		
 		uret2 = fwrite(buf, 1, uret1, dst_fp);
 		if(uret2 < uret1) {
 			printf("error: fwrite failed (%d)\n", __LINE__);
@@ -68,7 +69,7 @@ int main(int argc, char **argv)
 		copied += uret2;
 		if(eof_flag) break;
 	}
-
+	
 	/* close */
 	fclose(src_fp);
 	fclose(dst_fp);
