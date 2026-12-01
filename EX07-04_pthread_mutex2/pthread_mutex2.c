@@ -22,7 +22,11 @@ void *thread_func1(void *arg)
 		pthread_mutex_lock(&g_mutex);
 
 		/* Implement code */
-
+		if(g_count == max){
+			pthread_mutex_unlock(&g_mutex);
+			printf("[%d] thread1 counted %d\n",tid,count);
+			pthread_exit(NULL);
+		}
 
 		temp = g_count;
 		usleep(1);
@@ -43,8 +47,11 @@ void *thread_func2(void *arg)
 		pthread_mutex_lock(&g_mutex);
 
 		/* Implement code */
-
-
+		if(g_count == max){
+			pthread_mutex_unlock(&g_mutex);
+			printf("[%d] thread2 counted %d\n",tid,count);
+			pthread_exit(NULL);
+		}
 		temp = g_count;
 		usleep(1);
 		g_count = ++temp;

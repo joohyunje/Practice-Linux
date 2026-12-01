@@ -21,7 +21,7 @@ int main(int argc, char **argv)
 	}
 	printf("[%d] running %s\n", pid = getpid(), argv[0]);
 
-#if 1
+#if 0
 	sig_ret = signal(SIGINT, sigint_handler);
 	if(sig_ret == SIG_ERR) {
 		printf("[%d] can't set signal handler\n", pid);
@@ -37,7 +37,7 @@ int main(int argc, char **argv)
 	}
 #endif
 
-#if 0
+#if 1
 	sig_ret = signal(SIGINT, SIG_IGN);
 	if(sig_ret == SIG_ERR) {
 		printf("[%d] can't set signal handler\n", pid);

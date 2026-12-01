@@ -26,6 +26,23 @@ void *thread_maker(void *arg)
 	printf("[T%d] thread started\n", id);
 
 	/* Implement code */
+	for(;;) {
+		usec = rand() % 500001 + 500000;
+		usleep(usec);
+		pthread_mutex_lock(&bread_mutex);
+		if(bread_count == NUM_OF_BREAD) {
+			pthread_mutex_unlock(&bread_mutex);
+			printf("[T%d] thread terminated\n", id);
+			pthread_exit(NULL);
+		}
+		bread_count++;
+		if((bread_count % 10) == 0) {
+			sem_post(&box_sem);
+		}
+		
+		pthread_mutex_unlock(&bread_mutex);
+		printf("[T%d] bread %03d\n",id,bread_count);
+	}
 
 
 }
@@ -35,8 +52,17 @@ void *thread_boxer(void *arg)
 	int id = *(int *)arg;
 
 	printf("[T%d] thread started\n", id);
-
 	/* Implement code */
+	for(;;) {
+		sem_wait(&box_sem);
+		sleep(5);
+		box_count++;
+		printf("[T%d] box %02d\n",id,box_count);
+		if(box_count == 10) {
+			printf("[T%d] thread terminated\n", id);
+			pthread_exit(NULL);
+		}
+	}
 
 
 }
@@ -73,7 +99,6 @@ int main(int argc, char **argv)
 		return EXIT_FAILURE;
 	}
 
-	printf("[%d] creating threads\n", pid);
 	for(i=0; i<NUM_OF_THREAD; i++) {
 		ret = pthread_create(&thread_id[i], NULL, thread_func[i], &thread_arg[i]);
 		if(ret != 0) {
@@ -82,7 +107,6 @@ int main(int argc, char **argv)
 		}
 	}
 
-	printf("[%d] waiting to join with a terminated thread\n", pid);
 	for(i=0; i<NUM_OF_THREAD; i++) {
 		ret = pthread_join(thread_id[i], NULL);
 		if(ret != 0) {
@@ -94,7 +118,6 @@ int main(int argc, char **argv)
 
 	sem_destroy(&box_sem);
 	pthread_mutex_destroy(&bread_mutex);
-	printf("[%d] terminted\n", pid);
 
 	return EXIT_SUCCESS;
 }

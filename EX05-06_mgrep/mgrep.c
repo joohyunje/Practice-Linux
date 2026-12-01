@@ -31,7 +31,7 @@ int main(int argc, char **argv)
 		else if(pid_temp == 0) {
 			int ret;
 			pid = getpid();
-			printf("about to run [grep -rn %s /etc]\n", argv[i+2]);
+			printf("about to run [grep -rn %s %s]\n", argv[i+2], argv[1]);
 			ret = execlp("grep", "grep", "-rn", argv[i+2], argv[1], NULL);
 			printf("[%d] ret = %d\n", pid, ret);
 			return EXIT_FAILURE;
