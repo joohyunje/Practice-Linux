@@ -9,7 +9,7 @@
 
 int main(void)
 {
-	int wrt, fd;
+	int wrt,rd, fd;
 	char key[100000];
 
 	fd = open("/dev/kmsg", O_WRONLY);
@@ -32,10 +32,12 @@ int main(void)
 		return EXIT_FAILURE;
 	}
 	for(;;){
-		if(read(fd, key, 10000) == -1) {
+		rd = read(fd, key, 10000);
+		if(rd == -1) {
 			printf("writetest: %s (%d)\n", strerror(errno), __LINE__);
 			return EXIT_FAILURE;
 		}
+		key[rd] = '\0';
 		printf("%s",key);
 	}
 

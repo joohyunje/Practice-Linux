@@ -62,12 +62,10 @@ int main(int argc, char *argv[])
 		if(strcmp(argv[3], "1") == 0) {
 			printf("apptest: call ioctl() with MY_IOCTL_CMD_CLEAR_BUF\n");
 			ret = ioctl(fd, MY_IOCTL_CMD_CLEAR_BUF);
-			printf("apptest: return value is %d\n", ret);
 		}
 		else if(strcmp(argv[3], "2") == 0) {
 			printf("apptest: call ioctl() with MY_IOCTL_CMD_GET_FREE_BUF_SIZE\n");
 			ret = ioctl(fd, MY_IOCTL_CMD_GET_FREE_BUF_SIZE, &arg);
-			printf("apptest: return value is %d\n", ret);
 			if(!ret) printf("apptest: free buffer size is %d\n", arg);
 		}
 		else {
