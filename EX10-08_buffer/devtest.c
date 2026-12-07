@@ -64,6 +64,7 @@ static ssize_t device_read(struct file *filp, char __user *buf, size_t count, lo
 	ssize_t rlen; 
 	int minor = iminor(filp->f_path.dentry->d_inode);
 
+
 	printk("devtest: device_read (minor = %d)\n", minor);
 
 	/* Implement code */
@@ -84,11 +85,15 @@ static ssize_t device_write(struct file *filp, const char __user *buf, size_t co
 {
 	ssize_t wlen;
 	int minor = iminor(filp->f_path.dentry->d_inode);
+	struct _my_buf *mbuf = filp -> private_data;
 
-	printk("devtest: device_write (minor = %d)\n", minor);
+	// printk("devtest: device_write (minor = %d)\n", minor);
 
 	/* Implement code */
 	wlen = buf_size - my_buf[minor].wr;
+	// wlen = buf_size - mbuf -> wr;
+
+
 	if(wlen > count) {
 		wlen = count;
 	}
