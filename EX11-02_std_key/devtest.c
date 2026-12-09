@@ -280,7 +280,8 @@ static int __init device_init(void)
 
 	key_interrupt_init();
 	irq_key = gpio_to_irq(GPIO_BASE + GPIO_KEY);
-	if(request_threaded_irq(irq_key,key_handler,key_isr,IRQF_TRIGGER_FALLING,"key_int",NULL)) {
+	/*request_threaded_irq(irq_key, key_isr, led_thread, IRQF_TRIGGER_FALLING, "key_int", NULL)도 가능*/
+	if(request_threaded_irq(irq_key,key_handler,key_isr,IRQF_TRIGGER_FALLING,"key_int",NULL)) { 
 		printk("devtest: IRQ %d is not free\n", irq_key);
 		ret = -EIO;
 		goto err8;

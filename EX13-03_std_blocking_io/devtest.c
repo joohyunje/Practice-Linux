@@ -156,13 +156,20 @@ static ssize_t device_read(struct file *filp, char __user *buf, size_t count, lo
 
 	if(my_flag == 0) {
 		/* Implement code */
-
+		if(filp->f_flags & O_NONBLOCK){  
+			printk("devest: there is no data\n");
+			up(&my_sem);
+			return -EAGAIN;
+		}
 
 		printk("devtest: waiting key event\n");
 
 		/* Implement code */
-
-
+		if(wait_event_interruptible(my_waitqueue, my_flag != 0)) {
+			printk("devtest: interrupted\n");
+			up(&my_sem);
+			return -ERESTARTSYS;
+		}
 		printk("devtest: awoken!\n");
 	}
 
