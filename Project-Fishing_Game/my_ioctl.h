@@ -1,0 +1,26 @@
+#ifndef MY_IOCTL_H
+#define MY_IOCTL_H
+
+#include <linux/ioctl.h>
+
+#define MY_IOCTL_MAGIC 'k'
+
+#define MY_IOCTL_CMD_ONE	_IO(MY_IOCTL_MAGIC, 1)
+#define MY_IOCTL_CMD_TWO        _IOW(MY_IOCTL_MAGIC, 2, int)
+#define MY_IOCTL_CMD_THREE	_IO(MY_IOCTL_MAGIC, 3)
+#define MY_IOCTL_CMD_LED_GREEN_ON     _IO(MY_IOCTL_MAGIC, 4)
+#define MY_IOCTL_CMD_LED_GREEN_OFF    _IO(MY_IOCTL_MAGIC, 5)
+#define MY_IOCTL_CMD_IRQ_EN     _IO(MY_IOCTL_MAGIC, 6)
+#define MY_IOCTL_CMD_IRQ_DIS    _IO(MY_IOCTL_MAGIC, 7)
+#define MY_IOCTL_CMD_BUZZER_ON  _IOW(MY_IOCTL_MAGIC, 8, int)
+#define MY_IOCTL_CMD_BUZZER_OFF _IO(MY_IOCTL_MAGIC, 9)
+#define MY_IOCTL_CMD_LED_YELLOW_ON   _IO(MY_IOCTL_MAGIC, 10)
+#define MY_IOCTL_CMD_LED_YELLOW_OFF  _IO(MY_IOCTL_MAGIC, 11)
+
+#define MY_IOCTL_CMD_LED_RED_ON      _IO(MY_IOCTL_MAGIC, 12)
+#define MY_IOCTL_CMD_LED_RED_OFF     _IO(MY_IOCTL_MAGIC, 13)
+
+/* HC-SR04 retains its original ioctl magic. */
+#define MY_IOCTL_CMD_GET_DIST _IOR('m', 1, int)
+
+#endif
