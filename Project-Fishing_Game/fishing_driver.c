@@ -18,6 +18,8 @@
 #include <linux/jiffies.h>
 #include <linux/mutex.h>
 #include <linux/version.h>
+#include <linux/atomic.h>
+#include <linux/timer.h>
 
 #include "my_ioctl.h"
 
@@ -33,9 +35,11 @@ static struct cdev *my_cdev;
 static char rbuf[MAX_BUF];
 static char wbuf[MAX_BUF];
 
+
 #define LED_GREEN_GPIO     17
 #define LED_YELLOW_GPIO    22
 #define LED_RED_GPIO       23
+#define LED_BITE_GPIO      24 
 #define GPIO_KEY 16
 #define TRIG_GPIO 27
 #define GPIO_ECHO 20
@@ -44,6 +48,7 @@ static char wbuf[MAX_BUF];
 #define IO_GPIOn_CTRL(n) (0x004 + (n) * 8)
 
 /* SYS_RIO0 */
+#define RIO_IN 0x0008
 #define RIO_SET_OUT 0x2000
 #define RIO_SET_OE  0x2004
 #define RIO_CLR_OUT 0x3000
@@ -66,6 +71,7 @@ static unsigned long pads_base;
 static int irq_key;
 static int irq_echo;
 static int irq_enabled = 0;
+static atomic_t key_flag = ATOMIC_INIT(0);
 static struct pwm_device *buzzer_pwm;
 
 static DECLARE_WAIT_QUEUE_HEAD(my_waitqueue);
@@ -73,6 +79,9 @@ static int my_flag;
 static int isr_count;
 static int dist_us;
 static int measuring;
+static struct timer_list bite_timer;
+
+static DEFINE_SPINLOCK(echo_lock);
 
 static DEFINE_MUTEX(fishing_lock);
 static bool ready;
@@ -113,6 +122,29 @@ static void led_red_on(void)
 static void led_red_off(void)
 {
     iowrite32((0x1 << LED_RED_GPIO), (void  *)(rio_base + RIO_CLR_OUT));
+}
+static void led_bite_on(void)
+{
+    iowrite32((0x1 << LED_BITE_GPIO), (void  *)(rio_base + RIO_SET_OUT));
+}
+
+static void led_bite_off(void)
+{
+    iowrite32((0x1 << LED_BITE_GPIO), (void  *)(rio_base + RIO_CLR_OUT));
+}
+
+static void bite_timer_handler(struct timer_list *timer)
+{
+	led_bite_off();
+}
+
+static void led_bite_pulse(void)
+{
+	timer_delete_sync(&bite_timer);
+
+	led_bite_on();
+
+	mod_timer(&bite_timer, jiffies + HZ * 150 / 1000);
 }
 
 static void key_interrupt_init(void)
@@ -173,6 +205,7 @@ static long device_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 {
 	int ret = 0, data;
 	long wait_ret;
+	unsigned long flags;
 
 	printk("fishing: device_ioctl (minor = %d)\n", iminor(filp->f_path.dentry->d_inode));
 
@@ -228,6 +261,21 @@ static long device_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
             printk("fishing: MY_IOCTL_CMD_LED_RED_OFF\n");
             led_red_off();
             break;
+        case MY_IOCTL_CMD_LED_BITE_ON:
+			timer_delete_sync(&bite_timer);
+            printk("fishing: MY_IOCTL_CMD_LED_BITE_ON\n");
+            led_bite_on();
+            break;
+
+        case MY_IOCTL_CMD_LED_BITE_OFF:
+			timer_delete_sync(&bite_timer);
+            printk("fishing: MY_IOCTL_CMD_LED_BITE_OFF\n");
+            led_bite_off();
+            break;
+
+        case MY_IOCTL_CMD_LED_BITE_PULSE:
+            led_bite_pulse();
+            break;
 
 		case MY_IOCTL_CMD_IRQ_EN:
 			if(!irq_enabled) {
@@ -242,17 +290,26 @@ static long device_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 				irq_enabled = 0;
 			}
 			break;
+		case MY_IOCTL_CMD_GET_KEY:
+			data = atomic_xchg(&key_flag,0);
 
+			if(copy_to_user((int *)arg, &data, sizeof(int))) {
+				if(data ==1){
+					 atomic_set(&key_flag, 1);
+					}
+					ret = -EFAULT;
+					break;
+			}
+			break;
 		case MY_IOCTL_CMD_GET_DIST:
 			printk("fishing: MY_IOCTL_CMD_GET_DIST\n");
 
-			/* Stop ECHO ISR while resetting measurement state. */
-			disable_irq(irq_echo);
+			spin_lock_irqsave(&echo_lock,flags);
 			WRITE_ONCE(my_flag, 0);
 			isr_count = 0;
 			dist_us = 0;
 			measuring = 1;
-			enable_irq(irq_echo);
+			spin_unlock_irqrestore(&echo_lock,flags);
 
 			hcsr04_trig_high();
 			udelay(10);
@@ -261,11 +318,11 @@ static long device_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			wait_ret = wait_event_interruptible_timeout(my_waitqueue,
 				READ_ONCE(my_flag) != 0, msecs_to_jiffies(100));
 
-			disable_irq(irq_echo);
+			spin_lock_irqsave(&echo_lock,flags);
 			measuring = 0;
 			data = dist_us;
 			WRITE_ONCE(my_flag, 0);
-			enable_irq(irq_echo);
+			spin_unlock_irqrestore(&echo_lock,flags);
 
 			msleep(60);
 
@@ -365,12 +422,21 @@ static const struct file_operations my_fops = {
 	.write = device_write,
 	.unlocked_ioctl = device_ioctl,
 };
-
+/*key 채터링 방지-request_threaded_irq*/
 static irqreturn_t key_isr(int irq, void *dev_id)
 {
 	static int count;
+	unsigned int data;
 
-	printk("fishing: key_isr(): count = %d\n", ++count);
+	msleep(20);
+
+	data = ioread32((void *)(rio_base + RIO_IN)) & (0x1 << GPIO_KEY);
+
+	if((data & (0x1<<GPIO_KEY))==0){
+		atomic_set(&key_flag,1);
+		printk("fishing: key_isr(): count = %d\n", ++count);
+	}
+
 	return IRQ_HANDLED;
 }
 
@@ -378,8 +444,13 @@ static irqreturn_t hcsr04_isr(int irq, void *dev_id)
 {
 	static ktime_t start;
 	ktime_t end, time;
+	unsigned long flags;
+	int wait_flag =0;
+
+	spin_lock_irqsave(&echo_lock,flags);
 
 	if(!measuring) {
+		spin_unlock_irqrestore(&echo_lock,flags);
 		return IRQ_HANDLED;
 	}
 
@@ -392,7 +463,14 @@ static irqreturn_t hcsr04_isr(int irq, void *dev_id)
 		time = ktime_sub(end, start);
 		dist_us = ktime_to_us(time);
 		measuring = 0;
+
 		WRITE_ONCE(my_flag, 1);
+		wait_flag=1;
+	}
+
+	spin_unlock_irqrestore(&echo_lock,flags);
+	
+	if(wait_flag){
 		wake_up_interruptible(&my_waitqueue);
 	}
 
@@ -462,6 +540,7 @@ static int driver_probe(struct platform_device *pdev)
 	led_init(LED_GREEN_GPIO);
     led_init(LED_YELLOW_GPIO);
     led_init(LED_RED_GPIO);
+    led_init(LED_BITE_GPIO);
 
 	device_property_read_u32(&pdev->dev, "led_status", &led_status);
 	if(led_status) {
@@ -469,15 +548,21 @@ static int driver_probe(struct platform_device *pdev)
 	} else {
 		led_green_off();
 	}
+
+	timer_setup(&bite_timer, bite_timer_handler, 0);
+
 	key_interrupt_init();
 	hcsr04_init();
 	hcsr04_interrupt_init();
+
 	measuring = 0;
 	isr_count = 0;
 	dist_us = 0;
 	WRITE_ONCE(my_flag, 0);
 
-	ret = request_irq(irq_key, key_isr, 0, "key_int", NULL);
+	atomic_set(&key_flag,0);
+
+	ret = request_threaded_irq(irq_key,NULL, key_isr, IRQF_ONESHOT, "key_int", NULL);
 	if(ret) {
 		printk("fishing: KEY IRQ registration failed\n");
 		goto err3;
@@ -541,9 +626,12 @@ err4:
 	free_irq(irq_key, NULL);
 	irq_enabled = 0;
 err3:
+	timer_shutdown_sync(&bite_timer);
+
 	led_green_off();
     led_yellow_off();
     led_red_off();
+	led_bite_off();
 	hcsr04_trig_low();
 	iounmap((void  *)pads_base);
 err2:
@@ -572,6 +660,8 @@ static int driver_remove(struct platform_device *pdev)
 	free_irq(irq_key, NULL);
 	free_irq(irq_echo, NULL);
 	irq_enabled = 0;
+
+	timer_shutdown_sync(&bite_timer);
 
 	led_green_off();
     led_yellow_off();

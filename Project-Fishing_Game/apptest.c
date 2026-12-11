@@ -14,8 +14,9 @@
 static void usage(const char *prog)
 {
     fprintf(stderr, "Usage: %s LG ON|OFF / LY ON|OFF / LR ON|OFF\n"
-                    "       %s Q EN|DIS / D 1 / B HZ|OFF|SCALE\n"
-                    "       %s R LENGTH / W TEXT / I 1|2|3\n", prog, prog, prog);
+                    "       %s LB ON|OFF|PULSE\n"        
+                    "       %s Q EN|DIS|GET / D 1 / B HZ|OFF|SCALE\n"
+                    "       %s R LENGTH / W TEXT / I 1|2|3\n", prog, prog, prog, prog);
 }
 
 int main(int argc, char **argv)
@@ -40,9 +41,9 @@ int main(int argc, char **argv)
     if(strcmp(argv[1], "LG") == 0) {
         if(strcmp(argv[2], "ON") == 0) {
             ret = ioctl(fd, MY_IOCTL_CMD_LED_GREEN_ON, 0);
-    } else if(strcmp(argv[2], "OFF") == 0) {
-        ret = ioctl(fd, MY_IOCTL_CMD_LED_GREEN_OFF, 0);
-    }
+        } else if(strcmp(argv[2], "OFF") == 0) {
+            ret = ioctl(fd, MY_IOCTL_CMD_LED_GREEN_OFF, 0);
+        }
     } else if(strcmp(argv[1], "LY") == 0) {
         if(strcmp(argv[2], "ON") == 0) {
             ret = ioctl(fd, MY_IOCTL_CMD_LED_YELLOW_ON, 0);
@@ -55,11 +56,25 @@ int main(int argc, char **argv)
         } else if(strcmp(argv[2], "OFF") == 0) {
             ret = ioctl(fd, MY_IOCTL_CMD_LED_RED_OFF, 0);
         }
+    } else if(strcmp(argv[1], "LB") == 0){
+        if(strcmp(argv[2], "ON") == 0) {
+            ret = ioctl(fd, MY_IOCTL_CMD_LED_BITE_ON, 0);
+        } else if(strcmp(argv[2], "OFF") == 0) {
+            ret = ioctl(fd, MY_IOCTL_CMD_LED_BITE_OFF, 0);
+        } else if(strcmp(argv[2], "PULSE") == 0) {
+            ret = ioctl(fd, MY_IOCTL_CMD_LED_BITE_PULSE, 0);
+        }
     } else if (!strcmp(argv[1], "Q")) {
         if (!strcmp(argv[2], "EN")){
             ret = ioctl(fd, MY_IOCTL_CMD_IRQ_EN, 0);
         }else if (!strcmp(argv[2], "DIS")){
             ret = ioctl(fd, MY_IOCTL_CMD_IRQ_DIS, 0);
+        }else if (!strcmp(argv[2],"GET")){
+            int key;
+            ret = ioctl(fd,MY_IOCTL_CMD_GET_KEY,&key);
+            if(ret ==0){
+                printf("KEY : %d\n",key);
+            }
         }
     } else if (!strcmp(argv[1], "D") && !strcmp(argv[2], "1")) {
         ret = ioctl(fd, MY_IOCTL_CMD_GET_DIST, &data);

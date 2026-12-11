@@ -20,6 +20,12 @@
 #define MY_IOCTL_CMD_LED_RED_ON      _IO(MY_IOCTL_MAGIC, 12)
 #define MY_IOCTL_CMD_LED_RED_OFF     _IO(MY_IOCTL_MAGIC, 13)
 
+#define MY_IOCTL_CMD_GET_KEY     _IO(MY_IOCTL_MAGIC, 14)
+#define MY_IOCTL_CMD_LED_BITE_ON     _IO(MY_IOCTL_MAGIC, 15)
+#define MY_IOCTL_CMD_LED_BITE_OFF    _IO(MY_IOCTL_MAGIC, 16)
+#define MY_IOCTL_CMD_LED_BITE_PULSE    _IO(MY_IOCTL_MAGIC, 17)
+
+
 /* HC-SR04 retains its original ioctl magic. */
 #define MY_IOCTL_CMD_GET_DIST _IOR('m', 1, int)
 
