@@ -1,4 +1,5 @@
 obj-m := fishing_driver.o
+fishing_driver-y := fishing_main.o led.o key.o hcsr04.o buzzer.o
 
 KERNELDIR := /lib/modules/$(shell uname -r)/build
 PWD := $(shell pwd)
@@ -6,7 +7,7 @@ CC := aarch64-linux-gnu-gcc
 
 default:
 	$(MAKE) -C $(KERNELDIR) M=$(PWD) modules
-	$(CC) -Wall -o apptest apptest.c
+	$(CC) -Wall -pthread -o apptest apptest.c
 	dtc -@ -I dts -O dtb -o my-fishing.dtbo my-fishing-overlay.dts
 
 clean:

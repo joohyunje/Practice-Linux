@@ -20,8 +20,11 @@
 #include <linux/version.h>
 #include <linux/atomic.h>
 #include <linux/timer.h>
+#include <linux/spinlock.h>
+#include <linux/rwsem.h>
 
 #include "my_ioctl.h"
+#include "fishing_driver.h"
 
 #define DEVICE_NAME "my_fishing"
 #define MAX_BUF 26
@@ -35,28 +38,6 @@ static struct cdev *my_cdev;
 static char rbuf[MAX_BUF];
 static char wbuf[MAX_BUF];
 
-
-#define LED_GREEN_GPIO     17
-#define LED_YELLOW_GPIO    22
-#define LED_RED_GPIO       23
-#define LED_BITE_GPIO      24 
-#define GPIO_KEY 16
-#define TRIG_GPIO 27
-#define GPIO_ECHO 20
-
-/* IO_BANK0 */
-#define IO_GPIOn_CTRL(n) (0x004 + (n) * 8)
-
-/* SYS_RIO0 */
-#define RIO_IN 0x0008
-#define RIO_SET_OUT 0x2000
-#define RIO_SET_OE  0x2004
-#define RIO_CLR_OUT 0x3000
-#define RIO_CLR_OE  0x3004
-
-/* PADS_BANK0 */
-#define PADS_GPIOn(n) (0x04 + (n) * 4)
-
 static resource_size_t io_phy_base;
 static resource_size_t io_phy_size;
 static resource_size_t rio_phy_base;
@@ -64,141 +45,58 @@ static resource_size_t rio_phy_size;
 static resource_size_t pads_phy_base;
 static resource_size_t pads_phy_size;
 
-static unsigned long io_base;
-static unsigned long rio_base;
-static unsigned long pads_base;
+unsigned long io_base;
+unsigned long rio_base;
+unsigned long pads_base;
 
 static int irq_key;
 static int irq_echo;
 static int irq_enabled = 0;
-static atomic_t key_flag = ATOMIC_INIT(0);
-static struct pwm_device *buzzer_pwm;
-
-static DECLARE_WAIT_QUEUE_HEAD(my_waitqueue);
-static int my_flag;
-static int isr_count;
-static int dist_us;
-static int measuring;
-static struct timer_list bite_timer;
-
-static DEFINE_SPINLOCK(echo_lock);
 
 static DEFINE_MUTEX(fishing_lock);
+static DEFINE_MUTEX(led_lock);
+static DEFINE_MUTEX(key_lock);
+static DEFINE_MUTEX(hcsr04_lock);
+static DEFINE_MUTEX(buzzer_lock);
+
+static DECLARE_RWSEM(device_sem);
 static bool ready;
 
-static void led_init(int LED)
+static struct mutex *get_ioctl_lock(unsigned int cmd)
 {
-	iowrite32((0x1 << LED), (void  *)(rio_base + RIO_CLR_OUT));
-	iowrite32((0x1 << LED), (void  *)(rio_base + RIO_SET_OE));
-	iowrite32((ioread32((void  *)(io_base + IO_GPIOn_CTRL(LED))) & ~((0xf << 12) | (0x1f << 0))) | (0x5 << 0), (void  *)(io_base + IO_GPIOn_CTRL(LED)));
-	iowrite32((ioread32((void  *)(pads_base + PADS_GPIOn(LED))) & ~(0x1 << 7)) | (0x1 << 6), (void  *)(pads_base + PADS_GPIOn(LED)));
-}
+    switch(cmd) {
+        case MY_IOCTL_CMD_LED_GREEN_ON:
+        case MY_IOCTL_CMD_LED_GREEN_OFF:
+        case MY_IOCTL_CMD_LED_YELLOW_ON:
+        case MY_IOCTL_CMD_LED_YELLOW_OFF:
+        case MY_IOCTL_CMD_LED_RED_ON:
+        case MY_IOCTL_CMD_LED_RED_OFF:
+        case MY_IOCTL_CMD_LED_RED_BLINK:
+        case MY_IOCTL_CMD_LED_BITE_ON:
+        case MY_IOCTL_CMD_LED_BITE_OFF:
+        case MY_IOCTL_CMD_LED_BITE_PULSE:
+            return &led_lock;
 
-static void led_green_on(void)
-{
-    iowrite32((0x1 << LED_GREEN_GPIO), (void  *)(rio_base + RIO_SET_OUT));
-}
+        case MY_IOCTL_CMD_IRQ_EN:
+        case MY_IOCTL_CMD_IRQ_DIS:
+        case MY_IOCTL_CMD_GET_KEY:
+            return &key_lock;
 
-static void led_green_off(void)
-{
-    iowrite32((0x1 << LED_GREEN_GPIO), (void  *)(rio_base + RIO_CLR_OUT));
-}
+        case MY_IOCTL_CMD_GET_DIST:
+            return &hcsr04_lock;
 
-static void led_yellow_on(void)
-{
-    iowrite32((0x1 << LED_YELLOW_GPIO), (void  *)(rio_base + RIO_SET_OUT));
-}
+        case MY_IOCTL_CMD_BUZZER_ON:
+        case MY_IOCTL_CMD_BUZZER_OFF:
+        case MY_IOCTL_CMD_BUZZER_BITE:
+        case MY_IOCTL_CMD_BUZZER_LOOSE:
+        case MY_IOCTL_CMD_BUZZER_DANGER:
+        case MY_IOCTL_CMD_BUZZER_SUCCESS:
+        case MY_IOCTL_CMD_BUZZER_FAIL:
+            return &buzzer_lock;
 
-static void led_yellow_off(void)
-{
-    iowrite32((0x1 << LED_YELLOW_GPIO), (void  *)(rio_base + RIO_CLR_OUT));
-}
-
-static void led_red_on(void)
-{
-    iowrite32((0x1 << LED_RED_GPIO), (void  *)(rio_base + RIO_SET_OUT));
-}
-
-static void led_red_off(void)
-{
-    iowrite32((0x1 << LED_RED_GPIO), (void  *)(rio_base + RIO_CLR_OUT));
-}
-static void led_bite_on(void)
-{
-    iowrite32((0x1 << LED_BITE_GPIO), (void  *)(rio_base + RIO_SET_OUT));
-}
-
-static void led_bite_off(void)
-{
-    iowrite32((0x1 << LED_BITE_GPIO), (void  *)(rio_base + RIO_CLR_OUT));
-}
-
-static void bite_timer_handler(struct timer_list *timer)
-{
-	led_bite_off();
-}
-
-static void led_bite_pulse(void)
-{
-	timer_delete_sync(&bite_timer);
-
-	led_bite_on();
-
-	mod_timer(&bite_timer, jiffies + HZ * 150 / 1000);
-}
-
-static void key_interrupt_init(void)
-{
-	iowrite32((ioread32((void  *)(pads_base + PADS_GPIOn(GPIO_KEY))) & ~(0x3 << 2)) | (0x1 << 6), (void  *)(pads_base + PADS_GPIOn(GPIO_KEY)));
-}
-
-static void hcsr04_init(void)
-{
-	iowrite32((0x1 << TRIG_GPIO), (void  *)(rio_base + RIO_CLR_OUT));
-	iowrite32((0x1 << TRIG_GPIO), (void  *)(rio_base + RIO_SET_OE));
-	iowrite32((ioread32((void  *)(io_base + IO_GPIOn_CTRL(TRIG_GPIO))) & ~((0xf << 12) | (0x1f << 0))) | (0x5 << 0), (void  *)(io_base + IO_GPIOn_CTRL(TRIG_GPIO)));
-	iowrite32((ioread32((void  *)(pads_base + PADS_GPIOn(TRIG_GPIO))) & ~(0x1 << 7)) | (0x1 << 6), (void  *)(pads_base + PADS_GPIOn(TRIG_GPIO)));
-}
-
-static void hcsr04_trig_high(void)
-{
-	iowrite32((0x1 << TRIG_GPIO), (void  *)(rio_base + RIO_SET_OUT));
-}
-
-static void hcsr04_trig_low(void)
-{
-	iowrite32((0x1 << TRIG_GPIO), (void  *)(rio_base + RIO_CLR_OUT));
-}
-
-static void hcsr04_interrupt_init(void)
-{
-	iowrite32((ioread32((void  *)(pads_base + PADS_GPIOn(GPIO_ECHO))) & ~(0x3 << 2)) | (0x1 << 6), (void  *)(pads_base + PADS_GPIOn(GPIO_ECHO)));
-}
-
-static int buzzer_on(int freq)
-{
-	struct pwm_state state;
-
-	if(freq <= 0) {
-		return -EINVAL;
-	}
-
-	pwm_init_state(buzzer_pwm, &state);
-	state.period = NSEC_PER_SEC / freq;
-	state.duty_cycle = state.period / 2;
-	state.enabled = true;
-
-	return pwm_apply_might_sleep(buzzer_pwm, &state);
-}
-
-static int buzzer_off(void)
-{
-	struct pwm_state state;
-
-	pwm_init_state(buzzer_pwm, &state);
-	state.duty_cycle = 0;
-	state.enabled = false;
-	return pwm_apply_might_sleep(buzzer_pwm, &state);
+        default:
+            return &fishing_lock;
+    }
 }
 
 static long device_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
@@ -206,17 +104,25 @@ static long device_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	int ret = 0, data;
 	long wait_ret;
 	unsigned long flags;
+	struct mutex *lock;
 
 	printk("fishing: device_ioctl (minor = %d)\n", iminor(filp->f_path.dentry->d_inode));
 
-	if(mutex_lock_interruptible(&fishing_lock)) {
-		return -ERESTARTSYS;
-	}
+	if(down_read_interruptible(&device_sem)) {
+        return -ERESTARTSYS;
+    }
 
 	if(!ready) {
+		up_read(&device_sem);
 		ret = -ENODEV;
-		goto out;
 	}
+
+	lock = get_ioctl_lock(cmd);
+
+	if(mutex_lock_interruptible(lock)) {
+        up_read(&device_sem);
+        return -ERESTARTSYS;
+    }
 
 	switch(cmd) {
 		case MY_IOCTL_CMD_ONE:
@@ -254,13 +160,21 @@ static long device_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 
         case MY_IOCTL_CMD_LED_RED_ON:
             printk("fishing: MY_IOCTL_CMD_LED_RED_ON\n");
+			led_red_blink(0);
             led_red_on();
             break;
 
         case MY_IOCTL_CMD_LED_RED_OFF:
             printk("fishing: MY_IOCTL_CMD_LED_RED_OFF\n");
+			led_red_blink(0);
             led_red_off();
             break;
+
+        case MY_IOCTL_CMD_LED_RED_BLINK:
+            printk("fishing: MY_IOCTL_CMD_LED_RED_BLINK\n");
+            led_red_blink(1);
+            break;
+
         case MY_IOCTL_CMD_LED_BITE_ON:
 			timer_delete_sync(&bite_timer);
             printk("fishing: MY_IOCTL_CMD_LED_BITE_ON\n");
@@ -349,11 +263,35 @@ static long device_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 				ret = -EFAULT;
 				break;
 			}
+
+			buzzer_work_cancel();
 			ret = buzzer_on(data);
 			break;
 
 		case MY_IOCTL_CMD_BUZZER_OFF:
+			buzzer_work_cancel();
 			ret = buzzer_off();
+			break;
+		
+		case MY_IOCTL_CMD_BUZZER_BITE:
+			buzzer_work_cancel();
+			ret = buzzer_bite();
+			break;
+		
+		case MY_IOCTL_CMD_BUZZER_LOOSE:
+			ret = buzzer_repeat(500, 200, 800);
+			break;
+
+		case MY_IOCTL_CMD_BUZZER_DANGER:
+			ret = buzzer_repeat(1500, 150, 150);
+			break;
+
+		case MY_IOCTL_CMD_BUZZER_SUCCESS:
+			ret = buzzer_melody(1);
+			break;
+
+		case MY_IOCTL_CMD_BUZZER_FAIL:
+			ret = buzzer_melody(0);
 			break;
 
 		default:
@@ -361,9 +299,8 @@ static long device_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			ret = -EINVAL;
 			break;
 	}
-
-out:
-	mutex_unlock(&fishing_lock);
+	mutex_unlock(lock);
+    up_read(&device_sem);
 	return ret;
 }
 
@@ -422,60 +359,6 @@ static const struct file_operations my_fops = {
 	.write = device_write,
 	.unlocked_ioctl = device_ioctl,
 };
-/*key 채터링 방지-request_threaded_irq*/
-static irqreturn_t key_isr(int irq, void *dev_id)
-{
-	static int count;
-	unsigned int data;
-
-	msleep(20);
-
-	data = ioread32((void *)(rio_base + RIO_IN)) & (0x1 << GPIO_KEY);
-
-	if((data & (0x1<<GPIO_KEY))==0){
-		atomic_set(&key_flag,1);
-		printk("fishing: key_isr(): count = %d\n", ++count);
-	}
-
-	return IRQ_HANDLED;
-}
-
-static irqreturn_t hcsr04_isr(int irq, void *dev_id)
-{
-	static ktime_t start;
-	ktime_t end, time;
-	unsigned long flags;
-	int wait_flag =0;
-
-	spin_lock_irqsave(&echo_lock,flags);
-
-	if(!measuring) {
-		spin_unlock_irqrestore(&echo_lock,flags);
-		return IRQ_HANDLED;
-	}
-
-	isr_count++;
-
-	if(isr_count == 1) {
-		start = ktime_get();
-	} else if(isr_count == 2) {
-		end = ktime_get();
-		time = ktime_sub(end, start);
-		dist_us = ktime_to_us(time);
-		measuring = 0;
-
-		WRITE_ONCE(my_flag, 1);
-		wait_flag=1;
-	}
-
-	spin_unlock_irqrestore(&echo_lock,flags);
-	
-	if(wait_flag){
-		wake_up_interruptible(&my_waitqueue);
-	}
-
-	return IRQ_HANDLED;
-}
 
 static const struct of_device_id my_fishing_of_match[] = {
 	{ .compatible = "my-fishing" },
@@ -555,6 +438,11 @@ static int driver_probe(struct platform_device *pdev)
 	hcsr04_init();
 	hcsr04_interrupt_init();
 
+	red_blinking =0;
+	red_led_state =0;
+
+	timer_setup(&red_timer,red_timer_handler,0);
+
 	measuring = 0;
 	isr_count = 0;
 	dist_us = 0;
@@ -580,6 +468,7 @@ static int driver_probe(struct platform_device *pdev)
 		ret = PTR_ERR(buzzer_pwm);
 		goto err5;
 	}
+	buzzer_work_init();
 	ret = buzzer_off();
 	if(ret) {
 		goto err6;
@@ -619,6 +508,7 @@ static int driver_probe(struct platform_device *pdev)
 err7:
 	unregister_chrdev_region(devt, device_minor_count);
 err6:
+	buzzer_work_cancel();	
 	pwm_put(buzzer_pwm);
 err5:
 	free_irq(irq_echo, NULL);
@@ -627,6 +517,7 @@ err4:
 	irq_enabled = 0;
 err3:
 	timer_shutdown_sync(&bite_timer);
+	timer_shutdown_sync(&red_timer);
 
 	led_green_off();
     led_yellow_off();
@@ -651,7 +542,7 @@ static int driver_remove(struct platform_device *pdev)
 	printk("fishing: driver_remove\n");
 
 	cdev_del(my_cdev);
-	mutex_lock(&fishing_lock);
+	down_write(&device_sem);
 	WRITE_ONCE(ready, false);
 
 	if(!irq_enabled) {
@@ -662,11 +553,14 @@ static int driver_remove(struct platform_device *pdev)
 	irq_enabled = 0;
 
 	timer_shutdown_sync(&bite_timer);
+	timer_shutdown_sync(&red_timer); 
 
 	led_green_off();
     led_yellow_off();
     led_red_off();
+	led_bite_off();
 	hcsr04_trig_low();
+	buzzer_work_cancel();
 	buzzer_off();
 	pwm_put(buzzer_pwm);
 
@@ -675,7 +569,7 @@ static int driver_remove(struct platform_device *pdev)
 	iounmap((void  *)io_base);
 
 	unregister_chrdev_region(devt, device_minor_count);
-	mutex_unlock(&fishing_lock);
+	up_write(&device_sem);
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 11, 0)
 	return 0;
